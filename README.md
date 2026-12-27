@@ -35,4 +35,4 @@ Git config:
 
 ## Example
 
-![Project Screenshot](assets/screenshot.png)
+![Project Screenshot](assets/screenshot.png?v=2)
