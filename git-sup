@@ -1,26 +1,54 @@
 #!/usr/bin/env bash
 
-print_usage(){
+BASEDIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+
+function print_usage(){
 	cat << EOF
 Usage: $(basename ${BASH_SOURCE}) [OPTION] [GIT_REPOSITORY]...
-Show statuses of Git repositories given in arguments or of all 
-repositories found from the current working directory when no arguments 
-are specified.
+
+Show the status of multiple Git repositories given in arguments, or of 
+all repositories found in the current working directory when no 
+arguments are specified. The listing is done into less, press 'r' to
+refresh, and 'q' to quit.
 
 Options:
-  -f, -F	Do not (f) or do (F) run git fetch.
-		Git fetch is not done by default.
+    -f, -F
+        Do not (f), or do (F) run git fetch.
+        Git fetch is not done by default, unless configured in
+        the gitconfig file.
 
-  -l		Level of git logs for the commits behind/ahead.
-		0: no logs
-		1: only for HEAD
-		2: for all branches
+    -l
+        Level of git logs for the commits behind/ahead.
+        0: no logs
+        1: only for HEAD
+        2: for all branches
 
-Git Config:
-  gitsup.rungitfetch	true/false valued. Overridden by option -f, -F.
-  gitsup.gitloglevel	{0, 1, 2} valued. Overridden by option -l.
+Git config:
+    gitsup.rungitfetch
+        true/false valued. Overridden by option -f, -F.
+
+    gitsup.gitloglevel
+        {0, 1, 2} valued. Overridden by option -l.
 EOF
 }
+
+trap clean_before_exit EXIT
+
+function clean_before_exit(){
+	local EXIT_CODE="${?}"
+	cd "${BASEDIR}"
+	if [[ -f "${LESSKEY_SRC}" ]]; then
+		rm -f "${LESSKEY_SRC}"
+	fi
+	if [[ -f "${LESSKEY_BIN}" ]]; then
+		rm -f "${LESSKEY_BIN}"
+	fi
+	exit "${EXIT_CODE}"
+}
+
+#######################
+# Terminal formatting
+#######################
 
 BLACK=$(tput setaf 0)
 RED=$(tput setaf 1)
@@ -46,17 +74,18 @@ ARROW_DOWN_POINTING=$(echo $'\U1F81F')
 ARROW_UP_POINTING=$(echo $'\U1F81D')
 ASTERISK=$(echo $'\U2731')
 
-CURRENT_WORKING_DIRECTORY="$(pwd)"
-trap "cd '${CURRENT_WORKING_DIRECTORY}'" 0
+####################################
+# Retrieve settings from gitconfig
+####################################
 
-# Try to retrieve RUN_GIT_FETCH from gitconfig
+# gitconfig RUN_GIT_FETCH
 RUN_GIT_FETCH="false"
 GITCONFIG_RUN_GIT_FETCH="$(git config "gitsup.rungitfetch")"
 if [[ "${GITCONFIG_RUN_GIT_FETCH}" == "true" ]]; then
 	RUN_GIT_FETCH="true"
 fi
 
-# Try to retrieve GIT_LOG_LEVEL from gitconfig
+# gitconfig GIT_LOG_LEVEL
 GIT_LOG_LEVEL="0"
 GITCONFIG_GIT_LOG_LEVEL="$(git config "gitsup.gitloglevel")"
 if [[ "${GITCONFIG_GIT_LOG_LEVEL}" -ge "0" ]] && [[ "${GITCONFIG_GIT_LOG_LEVEL}" -le "2" ]]; then
@@ -156,7 +185,7 @@ STX=$'\002'
 ETX=$'\003'
 GIT_BRANCH_LINE_REGEX="^${STX}( |\*)${ETX}${STX}(.*)${ETX}${STX}(.*)${ETX}${STX}(.*)${ETX}${STX}(.*)${ETX}${STX}(.*)${ETX}$"
 
-function show_git_log(){
+function print_git_log(){
 	printf "${LIGHT_GRAY}"
 	GIT_LOG_BEHIND="$(git log "${GIT_BRANCH_LINE_REF_NAME}".."${GIT_BRANCH_LINE_UPSTREAM}" --pretty=format:"         %C(yellow)%h %Cblue%ad %Cgreen%<(7)%aN%Cred %Creset%s" --date=iso8601-local)"
 	if [[ ! -z "${GIT_LOG_BEHIND}" ]]; then
@@ -169,77 +198,97 @@ function show_git_log(){
 	printf "${NORMAL}"
 }
 
-for GIT_REPOSITORY in "${GIT_REPOSITORY_ARRAY[@]}"; do
-	cd "${GIT_REPOSITORY}"
-	
-	GIT_REPOSITORY_NAME=$(basename "${GIT_REPOSITORY}")
-	
-	# Retrieve current branch
-	LOCAL_CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-	if [[ "${?}" -ne 0 ]]; then
-		printf "!ERROR! Cannot retrieve local current branch in [%s]\n" "${GIT_REPOSITORY}"
-		continue
-	fi
-	
-	# Retrieve local changes count
-	LOCAL_CHANGE_COUNT=$(git status --porcelain | wc -l 2>&1)
-	if [[ "${?}" -ne 0 ]]; then
-		printf "!ERROR! Something went wrong while checking for local changes in [%s]\n" "${GIT_REPOSITORY}"
-		continue
-	fi
-	
-	GIT_REPOSITORY_LOCAL_CHANGES=""
-	if [[ "${LOCAL_CHANGE_COUNT}" -ne 0 ]]; then
-		GIT_REPOSITORY_LOCAL_CHANGES=" !! ${LOCAL_CHANGE_COUNT} local change(s)"
-	fi
-	printf "${GREEN}\\u23FA %s${NORMAL}%s\n" "${GIT_REPOSITORY_NAME}" "${GIT_REPOSITORY_LOCAL_CHANGES}"
-	
-	# Run Git fetch
-	if ${RUN_GIT_FETCH}; then
-		git fetch >/dev/null 2>/dev/null
+function git_sup(){
+	for GIT_REPOSITORY in "${GIT_REPOSITORY_ARRAY[@]}"; do
+		cd "${GIT_REPOSITORY}"
+		
+		GIT_REPOSITORY_NAME=$(basename "${GIT_REPOSITORY}")
+		
+		# Retrieve current branch
+		LOCAL_CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 		if [[ "${?}" -ne 0 ]]; then
-			printf " Something went wrong during git fetch\n"
+			printf "!ERROR! Cannot retrieve local current branch in [%s]\n" "${GIT_REPOSITORY}"
 			continue
 		fi
-	fi
-	
-	GIT_BRANCH=$(git branch --list --format "%02%(HEAD)%03%02%(refname:short)%03%02%(push:track)%03%02%(objectname:short)%03%02%(contents:subject)%03%02%(upstream:short)%03")
-	while IFS= read -r GIT_BRANCH_LINE; do
-		if [[ ! "${GIT_BRANCH_LINE}" =~ ${GIT_BRANCH_LINE_REGEX} ]]; then
-			printf "!ERROR! GIT_BRANCH_LINE is not well formed [%s]\n" "${GIT_BRANCH_LINE}"
-			break
+		
+		# Retrieve local changes count
+		LOCAL_CHANGE_COUNT=$(git status --porcelain | wc -l 2>&1)
+		if [[ "${?}" -ne 0 ]]; then
+			printf "!ERROR! Something went wrong while checking for local changes in [%s]\n" "${GIT_REPOSITORY}"
+			continue
 		fi
 		
-		if ${DEBUG}; then
-			printf "GIT_BRANCH_LINE[%s]\n" "${GIT_BRANCH_LINE}"
+		GIT_REPOSITORY_LOCAL_CHANGES=""
+		if [[ "${LOCAL_CHANGE_COUNT}" -ne 0 ]]; then
+			GIT_REPOSITORY_LOCAL_CHANGES=" !! ${LOCAL_CHANGE_COUNT} local change(s)"
 		fi
+		printf "${GREEN}\\u23FA %s${NORMAL}%s\n" "${GIT_REPOSITORY_NAME}" "${GIT_REPOSITORY_LOCAL_CHANGES}"
 		
-		GIT_BRANCH_LINE_IS_HEAD="${BASH_REMATCH[1]}"
-		if [[ "${GIT_BRANCH_LINE_IS_HEAD}" = *[![:space:]]* ]]; then
-			GIT_BRANCH_LINE_IS_HEAD="${ASTERISK}"
-		fi
-		GIT_BRANCH_LINE_REF_NAME="${BASH_REMATCH[2]}"
-		GIT_BRANCH_LINE_PUSH_TRACK="${BASH_REMATCH[3]}"
-		if [[ ! -z "${GIT_BRANCH_LINE_PUSH_TRACK}" ]]; then
-			GIT_BRANCH_LINE_PUSH_TRACK=" ${BG_RED}${GIT_BRANCH_LINE_PUSH_TRACK}${NORMAL}"
-		fi
-		GIT_BRANCH_LINE_OBJECT_NAME="${BASH_REMATCH[4]}"
-		GIT_BRANCH_LINE_CONTENTS="${BASH_REMATCH[5]}"
-		GIT_BRANCH_LINE_UPSTREAM="${BASH_REMATCH[6]}"
-		GIT_UPSTREAM_NOT_GONE="$(git show-branch "remotes/${GIT_BRANCH_LINE_UPSTREAM}" >/dev/null 2>/dev/null;echo $?)"
-		
-		if [[ "${LOCAL_CURRENT_BRANCH}" != "${GIT_BRANCH_LINE_REF_NAME}" ]]; then
-			printf "   %s %s%s %s ${BLUE}%s${NORMAL}\n" "${GIT_BRANCH_LINE_IS_HEAD}" "${GIT_BRANCH_LINE_REF_NAME}" "${GIT_BRANCH_LINE_PUSH_TRACK}" "${ARROW_RIGHT_POINTING}" "${GIT_BRANCH_LINE_UPSTREAM}"
-			if [[ "${GIT_UPSTREAM_NOT_GONE}" -eq 0 ]] && [[ ${GIT_LOG_LEVEL} -eq 2 ]]; then
-				show_git_log
-			fi
-		else
-			printf "   ${GREEN}%s %s${NORMAL}%s %s ${BLUE}%s${NORMAL}\n" "${GIT_BRANCH_LINE_IS_HEAD}" "${GIT_BRANCH_LINE_REF_NAME}" "${GIT_BRANCH_LINE_PUSH_TRACK}" "${ARROW_RIGHT_POINTING}" "${GIT_BRANCH_LINE_UPSTREAM}"
-			if [[ "${GIT_UPSTREAM_NOT_GONE}" -eq 0 ]] && [[ ${GIT_LOG_LEVEL} -ne 0 ]]; then
-				show_git_log
+		# Run Git fetch
+		if ${RUN_GIT_FETCH}; then
+			git fetch >/dev/null 2>/dev/null
+			if [[ "${?}" -ne 0 ]]; then
+				printf " Something went wrong during git fetch\n"
+				continue
 			fi
 		fi
-	done <<< "${GIT_BRANCH}"
+		
+		GIT_BRANCH=$(git branch --list --format "%02%(HEAD)%03%02%(refname:short)%03%02%(push:track)%03%02%(objectname:short)%03%02%(contents:subject)%03%02%(upstream:short)%03")
+		while IFS= read -r GIT_BRANCH_LINE; do
+			if [[ ! "${GIT_BRANCH_LINE}" =~ ${GIT_BRANCH_LINE_REGEX} ]]; then
+				printf "!ERROR! GIT_BRANCH_LINE is not well formed [%s]\n" "${GIT_BRANCH_LINE}"
+				break
+			fi
+			
+			if ${DEBUG}; then
+				printf "GIT_BRANCH_LINE[%s]\n" "${GIT_BRANCH_LINE}"
+			fi
+			
+			GIT_BRANCH_LINE_IS_HEAD="${BASH_REMATCH[1]}"
+			if [[ "${GIT_BRANCH_LINE_IS_HEAD}" = *[![:space:]]* ]]; then
+				GIT_BRANCH_LINE_IS_HEAD="${ASTERISK}"
+			fi
+			GIT_BRANCH_LINE_REF_NAME="${BASH_REMATCH[2]}"
+			GIT_BRANCH_LINE_PUSH_TRACK="${BASH_REMATCH[3]}"
+			if [[ ! -z "${GIT_BRANCH_LINE_PUSH_TRACK}" ]]; then
+				GIT_BRANCH_LINE_PUSH_TRACK=" ${BG_RED}${GIT_BRANCH_LINE_PUSH_TRACK}${NORMAL}"
+			fi
+			GIT_BRANCH_LINE_OBJECT_NAME="${BASH_REMATCH[4]}"
+			GIT_BRANCH_LINE_CONTENTS="${BASH_REMATCH[5]}"
+			GIT_BRANCH_LINE_UPSTREAM="${BASH_REMATCH[6]}"
+			GIT_UPSTREAM_NOT_GONE="$(git show-branch "remotes/${GIT_BRANCH_LINE_UPSTREAM}" >/dev/null 2>/dev/null;echo $?)"
+			
+			if [[ "${LOCAL_CURRENT_BRANCH}" != "${GIT_BRANCH_LINE_REF_NAME}" ]]; then
+				printf "   %s %s%s %s ${BLUE}%s${NORMAL}\n" "${GIT_BRANCH_LINE_IS_HEAD}" "${GIT_BRANCH_LINE_REF_NAME}" "${GIT_BRANCH_LINE_PUSH_TRACK}" "${ARROW_RIGHT_POINTING}" "${GIT_BRANCH_LINE_UPSTREAM}"
+				if [[ "${GIT_UPSTREAM_NOT_GONE}" -eq 0 ]] && [[ ${GIT_LOG_LEVEL} -eq 2 ]]; then
+					print_git_log
+				fi
+			else
+				printf "   ${GREEN}%s %s${NORMAL}%s %s ${BLUE}%s${NORMAL}\n" "${GIT_BRANCH_LINE_IS_HEAD}" "${GIT_BRANCH_LINE_REF_NAME}" "${GIT_BRANCH_LINE_PUSH_TRACK}" "${ARROW_RIGHT_POINTING}" "${GIT_BRANCH_LINE_UPSTREAM}"
+				if [[ "${GIT_UPSTREAM_NOT_GONE}" -eq 0 ]] && [[ ${GIT_LOG_LEVEL} -ne 0 ]]; then
+					print_git_log
+				fi
+			fi
+		done <<< "${GIT_BRANCH}"
+		
+		printf "\n"
+	done
+}
+
+# Use lesskey to map 'r' to quit, so we can loop, check the return code, and refresh.
+function less_with_refresh() {
+	local LESSKEY_SRC=$(mktemp)
+	local LESSKEY_BIN=$(mktemp)
 	
-	printf "\n"
-done
+	# Map 'r' to quit with the ASCII value of 'R' (82)
+	printf "#command\nr quit R\n" > "${LESSKEY_SRC}"
+	lesskey -o "${LESSKEY_BIN}" "${LESSKEY_SRC}" 2>/dev/null
+	
+	while true; do
+		# less options: -R to pass through ANSI color escape sequences, -c to clear the screen and redraws text from the top.
+		eval "$@" 2>&1 | less -c -R -k "${LESSKEY_BIN}"
+		[ "${PIPESTATUS[1]}" -eq 82 ] || break
+	done
+}
+
+less_with_refresh 'git_sup'
