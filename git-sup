@@ -203,18 +203,23 @@ function git_sup(){
 		cd "${GIT_REPOSITORY}"
 		
 		GIT_REPOSITORY_NAME=$(basename "${GIT_REPOSITORY}")
+		printf "${GREEN}\\u23FA %s${NORMAL}" "${GIT_REPOSITORY_NAME}"
 		
 		# Retrieve current branch
 		LOCAL_CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 		if [[ "${?}" -ne 0 ]]; then
-			printf "!ERROR! Cannot retrieve local current branch in [%s]\n" "${GIT_REPOSITORY}"
+			printf "\n"
+			printf "Cannot retrieve local current branch in [%s]\n" "${GIT_REPOSITORY}"
+			printf "\n"
 			continue
 		fi
 		
 		# Retrieve local changes count
 		LOCAL_CHANGE_COUNT=$(git status --porcelain | wc -l 2>&1)
 		if [[ "${?}" -ne 0 ]]; then
-			printf "!ERROR! Something went wrong while checking for local changes in [%s]\n" "${GIT_REPOSITORY}"
+			printf "\n"
+			printf "Something went wrong while checking for local changes in [%s]\n" "${GIT_REPOSITORY}"
+			printf "\n"
 			continue
 		fi
 		
@@ -222,13 +227,14 @@ function git_sup(){
 		if [[ "${LOCAL_CHANGE_COUNT}" -ne 0 ]]; then
 			GIT_REPOSITORY_LOCAL_CHANGES=" !! ${LOCAL_CHANGE_COUNT} local change(s)"
 		fi
-		printf "${GREEN}\\u23FA %s${NORMAL}%s\n" "${GIT_REPOSITORY_NAME}" "${GIT_REPOSITORY_LOCAL_CHANGES}"
+		printf "%s\n" "${GIT_REPOSITORY_LOCAL_CHANGES}"
 		
 		# Run Git fetch
 		if ${RUN_GIT_FETCH}; then
 			git fetch >/dev/null 2>/dev/null
 			if [[ "${?}" -ne 0 ]]; then
-				printf " Something went wrong during git fetch\n"
+				printf "   Something went wrong during git fetch\n"
+				printf "\n"
 				continue
 			fi
 		fi
